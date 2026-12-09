@@ -349,7 +349,7 @@ class KuangyuanGasConfigFlow(ConfigFlow, domain=DOMAIN):
                 merged[CONF_ACCOUNTS] = serialize_accounts(
                     {account.uno: account for account in accounts}
                 )
-                # Reload as part of the reauth. The update listener is only
+                # Reload as part of the reauth: the update listener is only
                 # registered at the end of async_setup_entry, so an entry that
                 # failed during setup has no listener and would otherwise stay
                 # broken until Home Assistant was restarted.
