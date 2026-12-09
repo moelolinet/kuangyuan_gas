@@ -56,8 +56,8 @@ KEY_REFRESH_BUTTON: Final = "refresh"
 ENTITY_OPTIONS: Final = (
     (KEY_BALANCE, True),
     (KEY_USAGE, True),
-    (KEY_DAILY_USAGE, True),
-    (KEY_MONTHLY_USAGE, True),
+    (KEY_DAILY_USAGE, False),
+    (KEY_MONTHLY_USAGE, False),
     (KEY_SUPPLY, True),
     (KEY_LOW_BALANCE, True),
     (KEY_UPDATED_AT, True),
@@ -78,6 +78,11 @@ RECHARGE_KEYS: Final = {
 # Entities whose value comes from the Home Assistant recorder instead of the
 # portal.  Enabling them requires the recorder component.
 CONSUMPTION_KEYS: Final = {KEY_DAILY_USAGE, KEY_MONTHLY_USAGE}
+
+# Where the frozen daily/monthly baselines are kept, so a shorter recorder
+# retention (the default purge window) cannot move them after the fact.
+USAGE_STORE_KEY: Final = f"{DOMAIN}.usage_baselines"
+
 
 # Labels used by the config flow and the README (zh-Hans first).
 ENTITY_LABELS_ZH: Final = {

@@ -125,6 +125,20 @@ def test_threshold_and_pages_clamped():
 
 def test_entity_keys_distinguish_empty_from_missing():
     assert settings.entity_keys(FakeEntry()) == const.DEFAULT_ENTITY_KEYS
+    # Consumption is opt-in by default, so it is not in the fresh defaults.
+    assert not set(const.DEFAULT_ENTITY_KEYS) & const.CONSUMPTION_KEYS
+    # An explicitly stored selection is honoured even when it holds nothing but
+    # the consumption kinds, which is how a user turns them on.
+    stored = FakeEntry({"entity_keys": ["balance", "daily_usage", "monthly_usage"]})
+    # An entry that was configured before the consumption sensors became opt-in
+    # keeps them, so an upgrade cannot delete entities the user was looking at.
+    legacy = FakeEntry({}, {"entity_keys": ["balance"]})
+    assert settings.entity_keys(legacy) == ["balance"]
+    # An entry that carries no selection at all is a new one, and gets the plain
+    # defaults of this version.
+    assert FakeEntry({}).options.get("entity_keys") is None
+    assert settings.entity_keys(stored) == ["balance", "daily_usage", "monthly_usage"]
+    assert settings.entity_keys(FakeEntry({"entity_keys": ["balance"]})) == ["balance"]
     assert settings.entity_keys(FakeEntry({}, {"entity_keys": []})) == []
     assert settings.entity_keys(
         FakeEntry({}, {"entity_keys": ["balance", "bogus"]})

@@ -42,32 +42,48 @@ These two values are **never** read from the portal. They are calculated from th
 
 The baseline is the last recorded reading **at or before** that midnight, so a value
 computed at 09:00 still measures from 00:00 rather than from the first poll of the day.
-If nothing was recorded before midnight (fresh install), the first reading after it is
-used instead. With no history at all the entity stays unavailable instead of reporting
-a fake `0`.
+A month boundary is looked for without a lower bound (the newest reading before the 1st
+is the best description of it however old it is); a day boundary only reaches back
+three days, so a reading from last month can never stand in for yesterday midnight.
 
 Every poll recomputes the value from the freshly read cumulative usage, so when the
 meter reading increases, both the daily and the monthly value increase immediately.
 
-Baseline fallback (so the values are never stuck at "unknown"):
+Baseline fallback, so the values are never stuck at "unknown":
 
-1. the last reading at or before the boundary - exact answer,
+1. the last reading at or before the boundary - the exact answer,
 2. the first reading shortly after the boundary - covers the polling gap,
-3. the earliest reading ever recorded - covers an install that happened after
-   the boundary (for example, installed mid-month).
+3. the first reading of the window - covers an install after the boundary,
+4. the earliest reading ever recorded - last resort for a fresh install.
 
-On a completely fresh install the first poll becomes the baseline, so the value
-starts at `0` and grows with the meter from then on.
+2-4 are substitutes rather than real boundary readings, and the recorder deletes its
+oldest rows on a schedule (twelve days by default, in the small hours of the morning).
+A substitute is therefore **frozen for its window** and written to a small store file,
+so neither the nightly purge nor a restart can move a number that has already been
+reported - that drift was the bug behind "monthly usage jumps every day around 03:00".
+A real boundary reading (1) needs no file: it states that a reading genuinely was taken
+at or before the boundary, which stays true after the row itself is deleted, so it is
+simply remembered for the rest of that window.
+
+Either way one window has exactly one baseline, and a baseline never survives its own
+window. The day baseline is dropped at the next midnight and the month baseline at the
+next 1st, in the store file as well as in memory, so a value is never carried across a
+boundary and the new window is measured from its own boundary reading.
+
+On a completely fresh install the first poll becomes the baseline, so the value starts
+at `0` and grows with the meter from then on.
 
 Notes:
 
 - Requires the built-in **recorder** integration (enabled by default).
 - If the meter reading goes backwards (meter swap / reset) the window reports
   unavailable instead of a negative number.
-- Both entities carry `source: home_assistant_recorder` and `baseline_source`
-  (`before_boundary` / `after_boundary` / `first_recorded`) so the origin is
-  verifiable.
-
+- Both entities carry `source: home_assistant_recorder`, `baseline_usage`,
+  `baseline_at` and `baseline_source` (`before_boundary`, `after_boundary`,
+  `window_start_recorded` or `first_recorded`, suffixed with `+stored` when the value
+  came from the frozen store) so the origin is verifiable.  `baseline_frozen` says
+  whether the value is that frozen substitute, which is the only case in which a
+  purge of the history could otherwise have moved it.
 ## Entities
 
 Every selected meter becomes its own device. Each device can expose:

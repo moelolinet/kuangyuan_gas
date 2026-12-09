@@ -99,9 +99,20 @@ def entity_keys(entry: ConfigEntry) -> list[str]:
 
     An explicitly empty selection is preserved (it means "only devices, no
     entities"); only a missing setting falls back to the defaults.
+
+    The defaults depend on whether the entry was ever configured.  A first-time
+    setup gets the defaults of this version, which leave the locally derived
+    consumption sensors off because they only make sense once history exists.  An
+    entry that already carries a selection but does not name these two kinds -
+    i.e. one created before they could be turned off - keeps them, so upgrading
+    never deletes entities the user was looking at.
     """
     raw = _raw_option(entry, CONF_ENTITY_KEYS)
     if raw is None:
+        if CONF_ENTITY_KEYS in entry.data or CONF_ENTITY_KEYS in entry.options:
+            return [key for key in ALL_ENTITY_KEYS if key in DEFAULT_ENTITY_KEYS] + [
+                key for key in CONSUMPTION_KEYS if key not in DEFAULT_ENTITY_KEYS
+            ]
         return list(DEFAULT_ENTITY_KEYS)
     if isinstance(raw, str):
         raw = [item.strip() for item in raw.split(",") if item.strip()]

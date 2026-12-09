@@ -28,7 +28,8 @@ from .api import (
 )
 from .const import DOMAIN, KEY_USAGE
 from .usage import (
-    async_read_baselines,
+    BaselineStore,
+    async_resolve_baselines,
     compute_consumption,
     day_window,
     month_window,
@@ -57,6 +58,8 @@ class MeterData:
     monthly_baseline: float | None = None
     daily_baseline_source: str | None = None
     monthly_baseline_source: str | None = None
+    daily_baseline_at: datetime | None = None
+    monthly_baseline_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -100,9 +103,10 @@ class KuangyuanCoordinator(DataUpdateCoordinator[GasData]):
         self.recharge_pages = recharge_pages
         self.enable_recharges = enable_recharges
         self.enable_consumption = enable_consumption
-        # Recorded baseline per window, so the recorder is queried at most once
-        # per day/month instead of on every poll.
-        self._baselines: dict[tuple[str, str], tuple[datetime, Any]] = {}
+        # Baselines frozen per window (config-entry store), so the recorder is
+        # queried at most once per day/month and the nightly purge of history
+        # cannot move a value that has already been reported.
+        self._baseline_store = BaselineStore(hass, entry.entry_id)
         super().__init__(
             hass,
             _LOGGER,
@@ -198,67 +202,63 @@ class KuangyuanCoordinator(DataUpdateCoordinator[GasData]):
         if not entity_ids:
             return
 
+        # A baseline describes the window it was taken for and nothing afterwards,
+        # so a new day or a new month starts from scratch: today is measured from
+        # today's own boundary reading rather than from a value carried over.  The
+        # file is rewritten only once, with the other refresh work, so the nightly
+        # rollover costs one small write rather than one per meter.
+        await self._baseline_store.async_load()
+        if self._baseline_store.forget_expired_windows(dt_util.now()):
+            await self._baseline_store.async_flush()
+
         now = dt_util.now()
         windows = {"day": day_window(now), "month": month_window(now)}
 
         if recorder_available(self.hass):
-            for kind, window in windows.items():
-                # Only meters without a baseline for this exact window need a
-                # database read.  A meter whose lookup previously failed is
-                # retried on the next poll instead of staying unknown forever.
-                # Only an exact baseline (a reading at or before the
-                # boundary) is cached for the whole window.  A provisional one
-                # (post-boundary or first-recorded) is retried on every poll,
-                # because the recorder may fill in better history later - e.g.
-                # right after the integration was installed mid-window.
-                missing = [
-                    entity_id
-                    for entity_id in entity_ids.values()
-                    if not self._baseline_is_final(kind, entity_id, window.start)
-                ]
-                if not missing:
-                    continue
-                values = await async_read_baselines(self.hass, missing, window.start)
-                for entity_id, baseline in values.items():
-                    self._baselines[(kind, entity_id)] = (window.start, baseline)
-                _LOGGER.debug(
-                    "Usage baseline (%s) resolved for %d of %d pending meters",
-                    kind,
-                    len(values),
-                    len(missing),
-                )
+            resolved = await async_resolve_baselines(
+                self.hass,
+                self._baseline_store,
+                list(windows.values()),
+                list(entity_ids.values()),
+            )
+            _LOGGER.debug(
+                "Usage baselines available for %d of %d meters",
+                len(resolved),
+                2 * len(entity_ids),
+            )
 
         for uno, meter in target.meters.items():
             entity_id = entity_ids.get(uno)
             if not entity_id:
                 continue
             current = meter.balance.usage if meter.balance else None
-            day_baseline = self._cached_baseline("day", entity_id, windows["day"].start)
-            month_baseline = self._cached_baseline(
+            day_baseline = self._baseline_store.get(
+                "day", entity_id, windows["day"].start
+            )
+            month_baseline = self._baseline_store.get(
                 "month", entity_id, windows["month"].start
             )
             meter.daily_baseline = day_baseline.value if day_baseline else None
             meter.monthly_baseline = month_baseline.value if month_baseline else None
             meter.daily_baseline_source = day_baseline.source if day_baseline else None
+            meter.daily_baseline_at = (
+                day_baseline.observed_at if day_baseline else None
+            )
             meter.monthly_baseline_source = (
                 month_baseline.source if month_baseline else None
             )
+            meter.monthly_baseline_at = (
+                month_baseline.observed_at if month_baseline else None
+            )
+            if month_baseline is not None and month_baseline.stored:
+                _LOGGER.debug(
+                    "Meter %s month baseline frozen at %s (reading taken %s)",
+                    uno,
+                    month_baseline.value,
+                    month_baseline.observed_at,
+                )
             meter.daily_usage = compute_consumption(current, day_baseline)
             meter.monthly_usage = compute_consumption(current, month_baseline)
-
-    def _cached_baseline(self, kind: str, entity_id: str, window_start: datetime):
-        """Return the cached baseline of one meter for the current window."""
-        cached = self._baselines.get((kind, entity_id))
-        if cached is None or cached[0] != window_start:
-            return None
-        return cached[1]
-
-    def _baseline_is_final(
-        self, kind: str, entity_id: str, window_start: datetime
-    ) -> bool:
-        """Whether the cached baseline is exact and needs no more lookups."""
-        baseline = self._cached_baseline(kind, entity_id, window_start)
-        return baseline is not None and baseline.exact
 
     # ------------------------------------------------------------------ meter
     async def _async_read_balance(self, uno: str) -> BalanceInfo:

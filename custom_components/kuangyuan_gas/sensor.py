@@ -151,6 +151,7 @@ class _KuangyuanConsumptionSensor(KuangyuanMeterEntity, SensorEntity):
     _window_attr = "daily_usage"
     _baseline_attr = "daily_baseline"
     _baseline_source_attr = "daily_baseline_source"
+    _baseline_at_attr = "daily_baseline_at"
 
     def __init__(
         self, coordinator: KuangyuanCoordinator, account: GasAccount, account_label: str
@@ -177,6 +178,12 @@ class _KuangyuanConsumptionSensor(KuangyuanMeterEntity, SensorEntity):
                 attrs["baseline_usage"] = round(baseline, 4)
             if origin is not None:
                 attrs["baseline_source"] = origin
+                attrs["baseline_frozen"] = origin.endswith("+stored")
+            observed = getattr(meter, self._baseline_at_attr, None)
+            if observed is not None:
+                attrs["baseline_at"] = observed.isoformat(
+                    sep=" ", timespec="seconds"
+                )
             if current is not None:
                 attrs["current_usage"] = round(current, 4)
             if baseline is None or current is None:
@@ -192,6 +199,7 @@ class KuangyuanDailyUsageSensor(_KuangyuanConsumptionSensor):
     _attr_translation_key = KEY_DAILY_USAGE
     _window_attr = "daily_usage"
     _baseline_attr = "daily_baseline"
+    _baseline_at_attr = "daily_baseline_at"
 
     def __init__(
         self, coordinator: KuangyuanCoordinator, account: GasAccount, account_label: str
@@ -207,6 +215,7 @@ class KuangyuanMonthlyUsageSensor(_KuangyuanConsumptionSensor):
     _window_attr = "monthly_usage"
     _baseline_attr = "monthly_baseline"
     _baseline_source_attr = "monthly_baseline_source"
+    _baseline_at_attr = "monthly_baseline_at"
     _attr_icon = "mdi:chart-timeline-variant"
 
     def __init__(
